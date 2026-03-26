@@ -601,7 +601,12 @@
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {% if '/sales/' in request.path %}active{% endif %}" href="{% url 'sale_list' %}">
+                        <a class="nav-link {% if request.path == '/sales/create/' %}active{% endif %}" href="{% url 'sale_create' %}">
+                            <i class="bi bi-cart me-1"></i>收银台
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if '/sales/' in request.path and request.path != '/sales/create/' %}active{% endif %}" href="{% url 'sale_list' %}">
                             <i class="bi bi-cart me-1"></i>销售管理
                         </a>
                     </li>

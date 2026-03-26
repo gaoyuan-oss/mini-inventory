@@ -12,11 +12,6 @@
                         <h2 class="card-title mb-0">销售记录</h2>
                         <p class="text-muted mb-md-0">管理所有销售交易信息</p>
                     </div>
-                    <div class="d-flex flex-wrap gap-2">
-                        <a href="{% url 'sale_create' %}" class="btn btn-primary">
-                            <i class="bi bi-cart-plus me-1"></i> 新增销售
-                        </a>
-                    </div>
                 </div>
             </div>
         </div>
@@ -94,12 +89,21 @@
                                 </td>
                                 <td>
                                     <span class="fw-bold text-success">¥{{ sale.total_amount }}</span>
-                                    {% if sale.discount_amount %}
-                                    <br><small class="text-muted">优惠: ¥{{ sale.discount_amount }}</small>
-                                    {% endif %}
                                 </td>
                                 <td>
+                                    {% if sale.status == 'COMPLETED' %}
                                     <span class="badge bg-success">已完成</span>
+                                    {% elif sale.status == 'PARTIAL_REFUNDED' %}
+                                    <span class="badge bg-info text-dark">部分退款</span>
+                                    {% elif sale.status == 'REFUNDED' %}
+                                    <span class="badge bg-danger">整单退款</span>
+                                    {% elif sale.status == 'CANCELLED' %}
+                                    <span class="badge bg-danger">已取消</span>
+                                    {% elif sale.status == 'PENDING' %}
+                                    <span class="badge bg-secondary">待支付</span>
+                                    {% else %}
+                                    <span class="badge bg-light text-dark">{{ sale.get_status_display }}</span>
+                                    {% endif %}
                                 </td>
                                 <td>
                                     <div class="btn-group">

@@ -20,7 +20,7 @@ from inventory.models.member import (
 )
 
 from inventory.models.sales import (
-    Sale, SaleItem
+    Sale, SaleItem, SalePayment
 )
 
 from inventory.models.common import (

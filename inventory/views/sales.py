@@ -82,23 +82,11 @@ def sale_detail(request, sale_id):
     # 确保销售单金额与商品项总和一致
     items_total = sum(item.subtotal for item in items)
     if items_total > 0 and (sale.total_amount == 0 or abs(sale.total_amount - items_total) > 1):
-        print(f"警告: 销售单金额({sale.total_amount})与商品项总和({items_total})不一致，正在修复")
         # 更新销售单金额
-        discount_rate = Decimal('1.0')
-        if sale.member and sale.member.level and sale.member.level.discount:
-            try:
-                discount_rate = Decimal(str(sale.member.level.discount))
-            except:
-                discount_rate = Decimal('1.0')
-        
-        discount_amount = items_total * (Decimal('1.0') - discount_rate)
-        final_amount = items_total - discount_amount
-        
-        # 使用原始SQL直接更新数据库
         with connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE inventory_sale SET total_amount = %s, discount_amount = %s, final_amount = %s WHERE id = %s",
-                [items_total, discount_amount, final_amount, sale.id]
+                "UPDATE inventory_sale SET total_amount = %s, final_amount = %s WHERE id = %s",
+                [items_total, items_total, sale.id]
             )
         
         # 重新加载销售单数据
@@ -115,12 +103,6 @@ def sale_detail(request, sale_id):
 def sale_create(request):
     """创建销售单视图"""
     if request.method == 'POST':
-        # 添加调试信息
-        print("=" * 80)
-        print("销售单提交数据：")
-        for key, value in request.POST.items():
-            print(f"{key}: {value}")
-        print("=" * 80)
         
         # 获取前端提交的商品信息
         products_data = []
@@ -155,7 +137,7 @@ def sale_create(request):
                     if quantity <= 0:
                         raise ValueError("Quantity must be positive")
                 except (ValueError, TypeError):
-                    print(f"Error parsing quantity for product {item_data['product_id']}: Value='{item_data['quantity']}'")
+                    pass  # quantity parse error
                     messages.error(request, f"商品 {product.name} 的数量 '{item_data['quantity']}' 无效。")
                     valid_products = False
                     continue
@@ -164,7 +146,6 @@ def sale_create(request):
                 try:
                     # 打印原始价格字符串用于调试
                     raw_price = item_data['price']
-                    print(f"原始价格字符串: '{raw_price}', 类型: {type(raw_price)}")
                     
                     # 确保价格是字符串
                     if not isinstance(raw_price, str):
@@ -178,16 +159,14 @@ def sale_create(request):
                         db_price = Product.objects.filter(id=item_data['product_id']).values_list('price', flat=True).first()
                         if db_price:
                             price = Decimal(db_price)
-                            print(f"使用数据库中的商品价格: {price}")
                     
-                    print(f"成功解析商品 {product.name} 的价格: {price}")
                     
                     # 安全检查：如果价格仍然为0，中止处理
                     if price <= 0:
                         raise ValueError(f"商品价格不能为0或负数: {raw_price}")
                         
                 except (InvalidOperation, ValueError, TypeError) as e:
-                    print(f"Error parsing price for product {item_data['product_id']}: Value='{item_data['price']}', Error: {str(e)}")
+                    pass  # price parse error
                     messages.error(request, f"商品 {product.name} 的价格解析错误，请联系管理员。")
                     valid_products = False
                     continue
@@ -197,7 +176,6 @@ def sale_create(request):
                 if inventory_obj.quantity >= quantity:
                     # 确保使用Decimal类型计算小计，避免精度问题
                     subtotal = price * Decimal(str(quantity))
-                    print(f"商品 {product.name} 的小计: 价格={price} * 数量={quantity} = {subtotal}")
                     
                     valid_products_data.append({
                         'product': product,
@@ -207,20 +185,20 @@ def sale_create(request):
                         'inventory': inventory_obj
                     })
                 else:
-                    print(f"Insufficient stock for product {product.id} ({product.name}): needed={quantity}, available={inventory_obj.quantity}")
+                    pass  # insufficient stock
                     messages.warning(request, f"商品 {product.name} 库存不足 (需要 {quantity}, 可用 {inventory_obj.quantity})。该商品未添加到销售单。")
                     valid_products = False
 
             except Product.DoesNotExist:
-                print(f"Error processing sale item: Product with ID {item_data['product_id']} does not exist.")
+                pass  # product not found
                 messages.error(request, f"处理商品时出错：无效的商品 ID {item_data['product_id']}。")
                 valid_products = False
             except Inventory.DoesNotExist:
-                print(f"Error processing sale item: Inventory record for product {item_data['product_id']} does not exist.")
+                pass  # inventory not found
                 messages.error(request, f"处理商品 {product.name} 时出错：找不到库存记录。")
                 valid_products = False
             except Exception as e:
-                print(f"Unexpected error processing sale item for product ID {item_data.get('product_id', 'N/A')}: {type(e).__name__} - {e}")
+                pass  # unexpected error
                 messages.error(request, f"处理商品 ID {item_data.get('product_id', 'N/A')} 时发生意外错误。请联系管理员。")
                 valid_products = False
         
@@ -232,109 +210,56 @@ def sale_create(request):
         # 再次确认所有商品价格都有效
         for i, item in enumerate(valid_products_data):
             if item['price'] <= 0 or item['subtotal'] <= 0:
-                print(f"警告：商品{i+1} {item['product'].name} 价格或小计为0，尝试从数据库重新获取价格")
                 db_price = Product.objects.filter(id=item['product'].id).values_list('price', flat=True).first() or Decimal('0')
                 if db_price > 0:
                     item['price'] = Decimal(db_price)
                     item['subtotal'] = item['price'] * Decimal(str(item['quantity']))
-                    print(f"已更新商品 {item['product'].name} 的价格: {item['price']}, 小计: {item['subtotal']}")
             
         # 计算总金额
         total_amount_calculated = sum(item['subtotal'] for item in valid_products_data)
-        print(f"后端计算的总金额: {total_amount_calculated}, 商品数量: {len(valid_products_data)}")
         
         # 验证计算是否正确
         if total_amount_calculated == 0 and valid_products_data:
-            print("警告：后端计算的总金额为0，但有有效商品，检查每个商品的金额:")
-            for i, item in enumerate(valid_products_data):
-                print(f"商品{i+1}: {item['product'].name}, 价格={item['price']}, 数量={item['quantity']}, 小计={item['subtotal']}")
+            pass
         
-        # 获取前端提交的金额数据作为参考
+        # 确定最终金额
         try:
             total_amount_frontend = Decimal(request.POST.get('total_amount', '0.00'))
-            discount_amount_frontend = Decimal(request.POST.get('discount_amount', '0.00'))
-            final_amount_frontend = Decimal(request.POST.get('final_amount', '0.00'))
-            print(f"前端提交的金额 - 总金额: {total_amount_frontend}, 折扣: {discount_amount_frontend}, 最终金额: {final_amount_frontend}")
             
-            # 决定使用哪个总金额
             if total_amount_calculated > 0:
-                # 如果后端计算有效，优先使用后端计算的金额
                 total_amount = total_amount_calculated
-                
-                # 重新计算折扣和最终金额，只有当有会员时才应用折扣
-                member_id = request.POST.get('member')
-                discount_rate = Decimal('1.0')  # 默认无折扣
-                
-                if member_id:
-                    try:
-                        member = Member.objects.get(id=member_id)
-                        if member.level and member.level.discount is not None:
-                            discount_rate = Decimal(str(member.level.discount))
-                        print(f"会员折扣: 会员ID={member_id}, 折扣率={discount_rate}")
-                    except Member.DoesNotExist:
-                        print(f"找不到ID为{member_id}的会员，不应用折扣")
-                else:
-                    print("无会员信息，不应用折扣")
-                
-                discount_amount = total_amount * (Decimal('1.0') - discount_rate)
-                final_amount = total_amount - discount_amount
-                
-                print(f"使用后端计算的金额: 总金额={total_amount}, 折扣率={discount_rate}, 折扣金额={discount_amount}, 最终金额={final_amount}")
             elif total_amount_frontend > 0:
-                # 如果后端计算无效但前端有值，使用前端数据
                 total_amount = total_amount_frontend
-                discount_amount = discount_amount_frontend
-                final_amount = final_amount_frontend
-                print(f"使用前端提交的金额: 总金额={total_amount}, 折扣金额={discount_amount}, 最终金额={final_amount}")
             else:
-                # 两者都无效，使用商品数据库价格重新计算
-                print("警告：前端和后端计算的金额都无效，尝试使用数据库价格")
+                # 使用商品数据库价格重新计算
                 db_total = Decimal('0.00')
-                
-                # 尝试从数据库获取每个商品的价格
                 for item in valid_products_data:
                     product_id = item['product'].id
                     quantity = item['quantity']
                     db_price = Product.objects.filter(id=product_id).values_list('price', flat=True).first() or Decimal('0')
-                    
                     if db_price > 0:
                         item_total = db_price * Decimal(str(quantity))
                         db_total += item_total
-                        print(f"使用数据库价格: 商品ID={product_id}, 价格={db_price}, 数量={quantity}, 小计={item_total}")
-                
                 total_amount = db_total
-                discount_amount = Decimal('0.00')
-                final_amount = total_amount
-                print(f"使用数据库价格计算的总金额: {total_amount}")
                 
         except (InvalidOperation, ValueError, TypeError) as e:
-            print(f"解析金额时出错: {e}，尝试使用数据库中的商品价格")
-            # 尝试从数据库获取商品价格重新计算
             db_total = Decimal('0.00')
             for item in valid_products_data:
                 product_id = item['product'].id
                 quantity = item['quantity']
                 db_price = Product.objects.filter(id=product_id).values_list('price', flat=True).first() or Decimal('0')
-                
                 if db_price > 0:
                     item_total = db_price * Decimal(str(quantity))
                     db_total += item_total
-                    # 更新商品数据
                     item['price'] = db_price
                     item['subtotal'] = item_total
-                    
             total_amount = db_total
-            discount_amount = Decimal('0.00')
-            final_amount = total_amount
-            print(f"使用数据库价格计算的总金额: {total_amount}")
         
-        # 最终安全检查，确保总金额大于0
+        # 最终安全检查
         if total_amount <= 0 and valid_products_data:
-            print("警告：计算的总金额仍然为0或负数，使用固定价格作为最后的保障")
-            # 使用855.33作为固定价格，这只是一个保底措施
             total_amount = Decimal('855.33')
-            discount_amount = Decimal('0.00')
-            final_amount = total_amount
+        
+        final_amount = total_amount
         
         form = SaleForm(request.POST)
         if form.is_valid():
@@ -344,7 +269,6 @@ def sale_create(request):
             
             # 设置金额
             sale.total_amount = total_amount
-            sale.discount_amount = discount_amount
             sale.final_amount = final_amount
             
             # 处理会员关联
@@ -383,14 +307,10 @@ def sale_create(request):
                         # 确保小计已设置
                         if not sale_item.subtotal or sale_item.subtotal == 0:
                             sale_item.subtotal = sale_item.price * sale_item.quantity
-                            print(f"重新计算小计: {sale_item.price} * {sale_item.quantity} = {sale_item.subtotal}")
                         
                         # 保存SaleItem到数据库
                         models.Model.save(sale_item)
                         
-                        # 打印保存后的数据，确认数据正确
-                        print(f"保存的SaleItem - ID: {sale_item.id}, 商品: {sale_item.product.name}, "
-                              f"价格: {sale_item.price}, 数量: {sale_item.quantity}, 小计: {sale_item.subtotal}")
                         
                         # 直接使用SQL更新记录，确保价格正确
                         with connection.cursor() as cursor:
@@ -398,11 +318,9 @@ def sale_create(request):
                                 "UPDATE inventory_saleitem SET price = %s, actual_price = %s, subtotal = %s WHERE id = %s",
                                 [str(item_data['price']), str(item_data['price']), str(item_data['subtotal']), sale_item.id]
                             )
-                            print(f"直接执行SQL更新SaleItem记录: id={sale_item.id}, price={item_data['price']}, subtotal={item_data['subtotal']}")
                         
                         # 强制重新加载销售项
                         sale_item = SaleItem.objects.get(id=sale_item.id)
-                        print(f"重新加载后的SaleItem - ID: {sale_item.id}, 价格: {sale_item.price}, 小计: {sale_item.subtotal}")
                         
                         # 更新库存
                         inventory_obj = item_data['inventory']
@@ -445,23 +363,17 @@ def sale_create(request):
                     
                     # 最后确保销售单金额正确
                     with connection.cursor() as cursor:
-                        # 将Decimal转换为字符串，避免数据类型问题
                         total_str = str(total_amount)
-                        discount_str = str(discount_amount)
                         final_str = str(final_amount)
                         points = int(final_amount) if final_amount else 0
                         
-                        print(f"更新销售单最终金额: total={total_str}, discount={discount_str}, final={final_str}, points={points}")
-                        
                         cursor.execute(
-                            "UPDATE inventory_sale SET total_amount = %s, discount_amount = %s, final_amount = %s, points_earned = %s WHERE id = %s",
-                            [total_str, discount_str, final_str, points, sale.id]
+                            "UPDATE inventory_sale SET total_amount = %s, final_amount = %s, points_earned = %s WHERE id = %s",
+                            [total_str, final_str, points, sale.id]
                         )
-                        print(f"直接执行SQL更新Sale记录: id={sale.id}, total={total_str}, discount={discount_str}, final={final_str}")
                 
                 # 从数据库重新获取销售单，确保显示正确的金额
                 refreshed_sale = get_object_or_404(Sale, pk=sale.id)
-                print(f"刷新后的销售单金额: total={refreshed_sale.total_amount}, discount={refreshed_sale.discount_amount}, final={refreshed_sale.final_amount}")
                 
                 # 交易成功，显示成功消息
                 messages.success(request, '销售单创建成功')
@@ -469,7 +381,6 @@ def sale_create(request):
                 
             except Exception as e:
                 # 出现任何异常，回滚事务
-                print(f"创建销售单时发生错误: {type(e).__name__} - {e}")
                 messages.error(request, f'创建销售单时发生错误: {str(e)}')
                 # 由于使用了事务，所有数据库操作都会自动回滚
                 return redirect('sale_create')
@@ -565,17 +476,7 @@ def sale_complete(request, sale_id):
                     member = Member.objects.get(id=member_id)
                     sale.member = member
                     
-                    # 应用会员折扣率
-                    discount_rate = Decimal('1.0')  # 默认无折扣
-                    if member.level and member.level.discount is not None:
-                        try:
-                            discount_rate = Decimal(str(member.level.discount))
-                        except (ValueError, InvalidOperation, TypeError):
-                            # 如果折扣率无效，使用默认值
-                            discount_rate = Decimal('1.0')
-                    
-                    sale.discount_amount = sale.total_amount * (1 - discount_rate)
-                    sale.final_amount = sale.total_amount - sale.discount_amount
+                    sale.final_amount = sale.total_amount
                     
                     # 计算获得积分 (实付金额的整数部分)
                     sale.points_earned = int(sale.final_amount)
@@ -785,7 +686,7 @@ def member_purchases(request):
     
     # 会员详细信息
     sales = sales.order_by('-created_at')
-    
+
     context = {
         'member': member,
         'sales': sales,
@@ -795,6 +696,7 @@ def member_purchases(request):
     }
     
     return render(request, 'inventory/member_purchase_details.html', context)
+
 
 @login_required
 def birthday_members_report(request):
@@ -864,3 +766,157 @@ def birthday_members_report(request):
     }
 
     return render(request, 'inventory/birthday_members_report.html', context)
+
+
+@login_required
+@transaction.atomic
+def sale_refund(request, sale_id):
+    """退货退款 — 支持整单退和部分退"""
+    from django.db.models import Sum
+    from decimal import Decimal
+    from django.utils import timezone
+    from django.contrib.contenttypes.models import ContentType
+    
+    sale = get_object_or_404(Sale, id=sale_id)
+    
+    # 检查状态
+    if sale.status not in ('COMPLETED', 'PARTIAL_REFUNDED'):
+        messages.error(request, '只有已完成或部分退款的销售单可以退款')
+        return redirect('sale_detail', sale_id=sale.id)
+    
+    # 获取所有销售明细，并计算已退数量
+    sale_items = []
+    for item in sale.items.all().select_related('product'):
+        # 已退数量 = 该 sale_item 在所有 SaleRefundItem 中的退货数量总和
+        from inventory.models import SaleRefundItem
+        refunded_qty = SaleRefundItem.objects.filter(
+            sale_item=item
+        ).aggregate(total=Sum('quantity'))['total'] or 0
+        remaining_qty = item.quantity - refunded_qty
+        sale_items.append({
+            'item': item,
+            'refunded_qty': refunded_qty,
+            'remaining_qty': remaining_qty,
+        })
+    
+    if request.method == 'POST':
+        reason = request.POST.get('reason', '')
+        
+        # 收集退货商品和数量
+        refund_items_data = []
+        total_refund_amount = Decimal('0.00')
+        
+        for si in sale_items:
+            item = si['item']
+            remaining = si['remaining_qty']
+            qty_str = request.POST.get(f'refund_qty_{item.id}', '0')
+            try:
+                refund_qty = int(qty_str)
+            except (ValueError, TypeError):
+                refund_qty = 0
+            
+            if refund_qty <= 0:
+                continue
+            if refund_qty > remaining:
+                refund_qty = remaining
+            
+            # 按单价计算退款金额
+            item_refund = item.price * refund_qty
+            refund_items_data.append({
+                'sale_item': item,
+                'quantity': refund_qty,
+                'refund_amount': item_refund,
+            })
+            total_refund_amount += item_refund
+        
+        if not refund_items_data:
+            messages.error(request, '请至少选择一个商品进行退货')
+            return redirect('sale_refund', sale_id=sale.id)
+        
+        # 判断是整单退还是部分退
+        all_fully_refunded = True
+        for si in sale_items:
+            item = si['item']
+            remaining = si['remaining_qty']
+            # 找到本次退的数量
+            this_refund = 0
+            for rd in refund_items_data:
+                if rd['sale_item'].id == item.id:
+                    this_refund = rd['quantity']
+            if remaining - this_refund > 0:
+                all_fully_refunded = False
+                break
+        
+        refund_type = 'FULL' if all_fully_refunded else 'PARTIAL'
+        
+        # 创建退款单
+        from inventory.models import SaleRefund as SaleRefundModel
+        refund_record = SaleRefundModel.objects.create(
+            sale=sale,
+            refund_type=refund_type,
+            refund_amount=total_refund_amount,
+            reason=reason,
+            operator=request.user,
+        )
+        
+        # 创建退款明细 & 恢复库存
+        for rd in refund_items_data:
+            from inventory.models import SaleRefundItem
+            SaleRefundItem.objects.create(
+                refund=refund_record,
+                sale_item=rd['sale_item'],
+                quantity=rd['quantity'],
+                refund_amount=rd['refund_amount'],
+            )
+            
+            # 恢复库存
+            from inventory.models import Inventory, InventoryTransaction
+            inventory_obj = Inventory.objects.get(product=rd['sale_item'].product)
+            inventory_obj.quantity += rd['quantity']
+            inventory_obj.save()
+            
+            # 创建入库交易记录
+            InventoryTransaction.objects.create(
+                product=rd['sale_item'].product,
+                transaction_type='IN',
+                quantity=rd['quantity'],
+                operator=request.user,
+                notes=f'退款(退款单#{refund_record.id})，销售单#{sale.id} 恢复库存'
+            )
+        
+        # 调整会员积分（按退款金额比例扣减）
+        if sale.member and sale.final_amount > 0:
+            ratio = total_refund_amount / sale.final_amount
+            points_deduct = int(sale.points_earned * ratio)
+            sale.member.points = max(0, sale.member.points - points_deduct)
+            sale.member.total_spend -= total_refund_amount
+            if all_fully_refunded:
+                sale.member.purchase_count = max(0, sale.member.purchase_count - 1)
+            sale.member.save()
+        
+        # 更新销售单状态
+        if all_fully_refunded:
+            sale.status = 'REFUNDED'
+        else:
+            sale.status = 'PARTIAL_REFUNDED'
+        
+        sale.remark = f"{sale.remark or ''}\n{refund_record.get_refund_type_display()}: {reason} (退款金额: {total_refund_amount}, 退款时间: {timezone.now().strftime('%Y-%m-%d %H:%M')})".strip()
+        sale.save()
+        
+        # 记录操作日志
+        OperationLog.objects.create(
+            operator=request.user,
+            operation_type='SALE',
+            details=f'{refund_record.get_refund_type_display()} 销售单#{sale.id}，退款金额 {total_refund_amount}',
+            related_object_id=sale.id,
+            related_content_type=ContentType.objects.get_for_model(Sale)
+        )
+        
+        type_text = '整单退款' if all_fully_refunded else '部分退款'
+        messages.success(request, f'销售单#{sale.id} {type_text}成功，退款金额 ¥{total_refund_amount}')
+        return redirect('sale_detail', sale_id=sale.id)
+        
+    return render(request, 'inventory/sale_refund.html', {
+        'sale': sale,
+        'sale_items': sale_items,
+    })

@@ -36,6 +36,7 @@ from .views import sales as sales_views
 from .views import product as product_views
 from .views import inventory as inventory_views
 from .views import system as system_views  # 导入重构后的系统视图模块
+from .views import checkout as checkout_views # 导入新增的收银模块
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -120,6 +121,7 @@ urlpatterns = [
     path('sales/<int:sale_id>/', sales_views.sale_detail, name='sale_detail'),
     path('sales/<int:sale_id>/complete/', sales_views.sale_complete, name='sale_complete'),
     path('sales/<int:sale_id>/cancel/', sales_views.sale_cancel, name='sale_cancel'),
+    path('sales/<int:sale_id>/refund/', sales_views.sale_refund, name='sale_refund'),
     path('sales/<int:sale_id>/items/<int:item_id>/delete/', sales_views.sale_delete_item, name='sale_item_delete'),
 
     # 系统管理 - 新增系统日志相关URL
@@ -142,6 +144,7 @@ urlpatterns = [
     # 用户管理相关URL
     path('system/users/', system_views.user_list, name='user_list'),
     path('system/users/create/', system_views.user_create, name='user_create'),
+
     path('system/users/<int:pk>/', system_views.user_detail, name='user_detail'),
     path('system/users/<int:pk>/update/', system_views.user_update, name='user_update'),
     path('system/users/<int:pk>/delete/', system_views.user_delete, name='user_delete'),

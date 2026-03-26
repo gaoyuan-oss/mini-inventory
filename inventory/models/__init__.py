@@ -16,7 +16,7 @@ from .inventory_check import InventoryCheck, InventoryCheckItem
 from .member import Member, MemberLevel, RechargeRecord, MemberTransaction
 
 # 销售相关模型
-from .sales import Sale, SaleItem
+from .sales import Sale, SaleItem, SalePayment, SaleRefund, SaleRefundItem
 
 # 通用模型
 from .common import OperationLog, SystemConfig
@@ -37,7 +37,7 @@ __all__ = [
     'Member', 'MemberLevel', 'RechargeRecord', 'MemberTransaction',
     
     # 销售模型
-    'Sale', 'SaleItem',
+    'Sale', 'SaleItem', 'SalePayment', 'SaleRefund', 'SaleRefundItem',
     
     # 通用模型
     'OperationLog', 'SystemConfig',

@@ -1,0 +1,434 @@
+{% extends 'inventory/base.html' %}
+{% load static %}
+
+{% block content %}
+<div class="container-fluid mt-3">
+    <div class="row">
+        <!-- 左侧：商品列表与操作 -->
+        <div class="col-md-8">
+            <div class="card shadow-sm mb-3">
+                <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="fas fa-shopping-cart"></i> 购物车</h5>
+                    <div>
+                        <button class="btn btn-warning btn-sm" onclick="showParkedOrders()"><i class="fas fa-hand-paper"></i> 挂单列表 (<span id="parked-count">0</span>)</button>
+                        <button class="btn btn-danger btn-sm" onclick="clearCart()"><i class="fas fa-trash"></i> 清空</button>
+                    </div>
+                </div>
+                <div class="card-body p-0" style="height: calc(100vh - 350px); overflow-y: auto;">
+                    <table class="table table-hover mb-0" id="cart-table">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th width="40%">商品名称</th>
+                                <th width="15%">单价</th>
+                                <th width="15%">数量</th>
+                                <th width="20%">小计</th>
+                                <th width="10%">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <!-- 商品行将通过 JS 动态添加 -->
+                        </tbody>
+                    </table>
+                </div>
+                <div class="card-footer bg-light">
+                    <div class="input-group">
+                        <span class="input-group-text"><i class="fas fa-search"></i></span>
+                        <input type="text" id="barcode-input" class="form-control form-control-lg" placeholder="扫描条码或输入商品名称 (F1)" autofocus>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右侧：结算与会员 -->
+        <div class="col-md-4">
+            <!-- 会员信息 -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header bg-secondary text-white">
+                    <h5 class="mb-0"><i class="fas fa-user-tag"></i> 会员信息</h5>
+                </div>
+                <div class="card-body">
+                    <div class="input-group mb-2">
+                        <input type="text" id="member-search" class="form-control" placeholder="输入手机号/卡号 (F2)">
+                        <button class="btn btn-outline-secondary" onclick="searchMember()"><i class="fas fa-search"></i></button>
+                    </div>
+                    <div id="member-info" class="p-2 border rounded bg-light" style="display: none;">
+                        <div class="d-flex justify-content-between lg">
+                            <strong id="m-name">姓名</strong>
+                            <span id="m-level" class="badge bg-info">等级</span>
+                        </div>
+                        <div class="small">
+                            余额: ¥<span id="m-balance">0.00</span> | 
+                            积分: <span id="m-points">0</span>
+                        </div>
+                        <input type="hidden" id="current-member-id">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 金额汇总 -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>商品总计:</span>
+                        <span id="total-before-discount">¥ 0.00</span>
+                    </div>
+                    <hr>
+                    <div class="d-flex justify-content-between text-danger h4">
+                        <strong>最终应付:</strong>
+                        <strong id="final-amount">¥ 0.00</strong>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 组合支付与确认 -->
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <div class="d-grid gap-2">
+                        <button class="btn btn-warning btn-lg" onclick="parkOrder()"><i class="fas fa-hand-pointer"></i> 挂单 (F4)</button>
+                        <button class="btn btn-success btn-lg py-3" onclick="showPaymentModal()"><i class="fas fa-check-circle"></i> 结算支付 (F10)</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 支付模态框 -->
+<div class="modal fade" id="paymentModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title">订单结算</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row">
+                    <div class="col-md-6 border-end">
+                        <h6>支付分拆 (组合支付)</h6>
+                        <div class="mb-3">
+                            <label class="form-label">现金支付:</label>
+                            <input type="number" id="p-cash" class="form-control p-input" data-method="cash" value="0">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">微信支付:</label>
+                            <input type="number" id="p-wechat" class="form-control p-input" data-method="wechat" value="0">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">支付宝:</label>
+                            <input type="number" id="p-alipay" class="form-control p-input" data-method="alipay" value="0">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">会员余额 (当前可用: ¥<span id="modal-m-balance">0.00</span>):</label>
+                            <input type="number" id="p-balance" class="form-control p-input" data-method="balance" value="0">
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="text-center p-4 bg-light rounded mb-3">
+                            <div class="text-muted">本单支付总计:</div>
+                            <div class="h2 text-primary" id="modal-paid-sum">¥ 0.00</div>
+                            <div class="text-muted mt-2">应付总额:</div>
+                            <div class="h3" id="modal-final-sum">¥ 0.00</div>
+                        </div>
+                        <div class="text-center p-3 border rounded">
+                            <div class="h4 text-success">找零金额:</div>
+                            <div class="h1" id="change-amount">¥ 0.00</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">返回</button>
+                <button type="button" class="btn btn-primary btn-lg px-5" onclick="submitOrder()">确认支付</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 挂单模态框 -->
+<div class="modal fade" id="parkedOrdersModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">挂单列表</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-0">
+                <table class="table table-hover mb-0">
+                    <thead>
+                        <tr>
+                            <th>时间</th>
+                            <th>会员</th>
+                            <th>商品数</th>
+                            <th>总额</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="parked-orders-list">
+                        <!-- 动态加载 -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    #cart-table th { font-size: 0.9rem; }
+    #cart-table td { vertical-align: middle; }
+    .qty-input { width: 70px; text-align: center; }
+    .modal-body h6 { font-weight: bold; margin-bottom: 20px; }
+</style>
+
+<script>
+let cart = [];
+let currentMember = null;
+
+// 初始化
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('barcode-input').focus();
+    updateParkedCount();
+    
+    // 条码输入框回车事件
+    document.getElementById('barcode-input').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            const query = e.target.value;
+            if (query) getProduct(query);
+            e.target.value = '';
+        }
+    });
+
+    // 快捷键支持
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'F1') { e.preventDefault(); document.getElementById('barcode-input').focus(); }
+        if (e.key === 'F2') { e.preventDefault(); document.getElementById('member-search').focus(); }
+        if (e.key === 'F4') { e.preventDefault(); parkOrder(); }
+        if (e.key === 'F10') { e.preventDefault(); showPaymentModal(); }
+    });
+
+    // 支付输入框实时计算
+    document.querySelectorAll('.p-input').forEach(input => {
+        input.addEventListener('input', calculatePayment);
+    });
+});
+
+async function getProduct(query) {
+    const res = await fetch(`/api/checkout/product/?query=${encodeURIComponent(query)}`);
+    const data = await res.json();
+    if (data.success) {
+        if (data.type === 'single') {
+            addToCart(data.data);
+        } else {
+            // 实现列表选择弹窗（略，目前直接取第一个或通过条码精配）
+            addToCart(data.data[0]);
+        }
+    } else {
+        alert(data.message);
+    }
+}
+
+function addToCart(product) {
+    let item = cart.find(i => i.id === product.id);
+    if (item) {
+        item.quantity += 1;
+    } else {
+        cart.push({
+            id: product.id,
+            name: product.name,
+            price: product.price,
+            quantity: 1,
+            subtotal: product.price
+        });
+    }
+    renderCart();
+}
+
+function renderCart() {
+    const tbody = document.querySelector('#cart-table tbody');
+    tbody.innerHTML = '';
+    cart.forEach((item, index) => {
+        tbody.innerHTML += `
+            <tr>
+                <td>${item.name}</td>
+                <td>¥ ${item.price}</td>
+                <td>
+                    <input type="number" class="form-control form-control-sm qty-input" value="${item.quantity}" onchange="updateQty(${index}, this.value)">
+                </td>
+                <td>¥ ${item.subtotal.toFixed(2)}</td>
+                <td>
+                    <button class="btn btn-outline-danger btn-sm" onclick="removeItem(${index})"><i class="fas fa-times"></i></button>
+                </td>
+            </tr>
+        `;
+    });
+    updateSummary();
+}
+
+function updateQty(idx, val) {
+    cart[idx].quantity = parseInt(val);
+    cart[idx].subtotal = cart[idx].price * cart[idx].quantity;
+    renderCart();
+}
+
+function removeItem(idx) {
+    cart.splice(idx, 1);
+    renderCart();
+}
+
+function updateSummary() {
+    let total = cart.reduce((sum, item) => sum + item.subtotal, 0);
+    document.getElementById('total-before-discount').innerText = `¥ ${total.toFixed(2)}`;
+    
+    let final = total;
+    document.getElementById('final-amount').innerText = `¥ ${final.toFixed(2)}`;
+    document.getElementById('modal-final-sum').innerText = `¥ ${final.toFixed(2)}`;
+}
+
+async function searchMember() {
+    const phone = document.getElementById('member-search').value;
+    const res = await fetch(`/api/member/search/${phone}/`);
+    const data = await res.json();
+    if (data.id) {
+        currentMember = data;
+        document.getElementById('m-name').innerText = data.name;
+        document.getElementById('m-level').innerText = data.level;
+        document.getElementById('m-balance').innerText = data.balance;
+        document.getElementById('m-points').innerText = data.points;
+        document.getElementById('modal-m-balance').innerText = data.balance;
+        document.getElementById('current-member-id').value = data.id;
+        document.getElementById('member-info').style.display = 'block';
+    } else {
+        alert('未找到会员');
+    }
+}
+
+function showPaymentModal() {
+    if (cart.length === 0) return alert('先加点东西吧');
+    // 默认第一个支付方式填入全额（现金）
+    const final = parseFloat(document.getElementById('final-amount').innerText.replace('¥ ', ''));
+    document.getElementById('p-cash').value = final.toFixed(2);
+    document.querySelectorAll('.p-input').forEach(i => { if(i.id !== 'p-cash') i.value = 0; });
+    calculatePayment();
+    new bootstrap.Modal('#paymentModal').show();
+}
+
+function calculatePayment() {
+    let paid = 0;
+    document.querySelectorAll('.p-input').forEach(input => {
+        paid += parseFloat(input.value || 0);
+    });
+    document.getElementById('modal-paid-sum').innerText = `¥ ${paid.toFixed(2)}`;
+    
+    const final = parseFloat(document.getElementById('final-amount').innerText.replace('¥ ', ''));
+    const change = paid - final;
+    document.getElementById('change-amount').innerText = `¥ ${Math.max(0, change).toFixed(2)}`;
+}
+
+async function submitOrder() {
+    const final = parseFloat(document.getElementById('final-amount').innerText.replace('¥ ', ''));
+    let paid = 0;
+    const payments = [];
+    document.querySelectorAll('.p-input').forEach(input => {
+        const val = parseFloat(input.value || 0);
+        if (val > 0) {
+            paid += val;
+            payments.push({ method: input.dataset.method, amount: val });
+        }
+    });
+
+    if (paid < final) return alert('支付金额不足');
+
+    const orderData = {
+        member_id: document.getElementById('current-member-id').value || null,
+        items: cart.map(i => ({ product_id: i.id, quantity: i.quantity, price: i.price })),
+        payments: payments
+    };
+
+    const res = await fetch('/api/checkout/submit/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: json.stringify(orderData)
+    });
+    const result = await res.json();
+    if (result.success) {
+        alert('交易成功！找零：' + result.change);
+        location.reload();
+    } else {
+        alert('失败：' + result.message);
+    }
+}
+
+async function parkOrder() {
+    if (cart.length === 0) return;
+    const orderData = {
+        member_id: document.getElementById('current-member-id').value || null,
+        items: cart.map(i => ({ product_id: i.id, quantity: i.quantity, price: i.price }))
+    };
+    const res = await fetch('/api/checkout/park/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: json.stringify(orderData)
+    });
+    if((await res.json()).success) {
+        alert('挂单成功');
+        location.reload();
+    }
+}
+
+async function updateParkedCount() {
+    const res = await fetch('/api/checkout/parked-orders/');
+    const result = await res.json();
+    document.getElementById('parked-count').innerText = result.data.length;
+}
+
+async function showParkedOrders() {
+    const res = await fetch('/api/checkout/parked-orders/');
+    const result = await res.json();
+    const list = document.getElementById('parked-orders-list');
+    list.innerHTML = '';
+    result.data.forEach(o => {
+        list.innerHTML += `
+            <tr>
+                <td>${o.time}</td>
+                <td>${o.member}</td>
+                <td>${o.items_count}</td>
+                <td>¥ ${o.total}</td>
+                <td><button class="btn btn-primary btn-sm" onclick="recallOrder(${o.id})">恢复</button></td>
+            </tr>
+        `;
+    });
+    new bootstrap.Modal('#parkedOrdersModal').show();
+}
+
+async function recallOrder(id) {
+    const res = await fetch(`/api/checkout/parked/${id}/`);
+    const result = await res.json();
+    if (result.success) {
+        cart = result.data.items.map(i => ({
+            id: i.product_id,
+            name: i.name,
+            price: i.price,
+            quantity: i.quantity,
+            subtotal: i.subtotal
+        }));
+        // 若有会员则恢复会员（略，逻辑同 searchMember）
+        renderCart();
+        bootstrap.Modal.getInstance(document.getElementById('parkedOrdersModal')).hide();
+    }
+}
+
+function getCookie(name) {
+    let cookieValue = null;
+    if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+            const cookie = cookies[i].trim();
+            if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                break;
+            }
+        }
+    }
+    return cookieValue;
+}
+</script>
+{% endblock %}

@@ -1,0 +1,257 @@
+{% extends 'inventory/base.html' %}
+
+{% block title %}销售退货退款 - {{ block.super }}{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-body">
+                <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+                    <div>
+                        <h2 class="card-title mb-0">销售单退款</h2>
+                        <p class="text-muted mb-md-0">支持整单退款或勾选部分商品退款</p>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="{% url 'sale_detail' sale.id %}" class="btn btn-outline-secondary">
+                            <i class="bi bi-arrow-left me-1"></i> 返回详情
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12">
+        <form method="post" id="refund-form">
+            {% csrf_token %}
+            <div class="row">
+                <!-- 左侧：商品列表 -->
+                <div class="col-lg-8 mb-4">
+                    <div class="card shadow-sm h-100">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                            <h5 class="card-title mb-0 fw-bold"><i class="bi bi-list-check me-2"></i>订单商品明细</h5>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="select-all-btn">全选/整单退</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th style="width: 40px">
+                                            <div class="form-check">
+                                                <input class="form-check-input" type="checkbox" id="main-checkbox">
+                                            </div>
+                                        </th>
+                                        <th>商品名称</th>
+                                        <th>规格</th>
+                                        <th>单价</th>
+                                        <th class="text-center">原购买</th>
+                                        <th class="text-center">已退</th>
+                                        <th class="text-center" style="width: 150px">本次退货数量</th>
+                                        <th class="text-end">退款小计</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for si in sale_items %}
+                                    <tr class="item-row" data-price="{{ si.item.price }}" data-remaining="{{ si.remaining_qty }}">
+                                        <td>
+                                            <div class="form-check">
+                                                <input class="form-check-input item-checkbox" type="checkbox" 
+                                                       {% if si.remaining_qty <= 0 %}disabled{% endif %}>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div class="fw-bold">{{ si.item.product.name }}</div>
+                                            <small class="text-muted">#{{ si.item.product.id }}</small>
+                                        </td>
+                                        <td>{{ si.item.product.specification|default:"-" }}</td>
+                                        <td>¥{{ si.item.price }}</td>
+                                        <td class="text-center">{{ si.item.quantity }}</td>
+                                        <td class="text-center text-danger">{{ si.refunded_qty }}</td>
+                                        <td>
+                                            <div class="input-group input-group-sm">
+                                                <button class="btn btn-outline-secondary minus-btn" type="button" {% if si.remaining_qty <= 0 %}disabled{% endif %}>-</button>
+                                                <input type="number" class="form-control text-center refund-qty-input" 
+                                                       name="refund_qty_{{ si.item.id }}" 
+                                                       value="0" min="0" max="{{ si.remaining_qty }}"
+                                                       {% if si.remaining_qty <= 0 %}readonly{% endif %}>
+                                                <button class="btn btn-outline-secondary plus-btn" type="button" {% if si.remaining_qty <= 0 %}disabled{% endif %}>+</button>
+                                            </div>
+                                        </td>
+                                        <td class="text-end fw-bold item-subtotal">¥0.00</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右侧：退款汇总和提交 -->
+                <div class="col-lg-4 mb-4">
+                    <div class="card shadow-sm border-danger h-100">
+                        <div class="card-header bg-danger text-white py-3">
+                            <h5 class="card-title mb-0">退款确认</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="mb-4">
+                                <label class="text-muted small d-block mb-1">订单编号</label>
+                                <div class="fw-bold">#{{ sale.id }}</div>
+                            </div>
+                            
+                            <div class="mb-4">
+                                <label class="text-muted small d-block mb-1">原支付金额</label>
+                                <div class="fw-bold fs-5">¥{{ sale.final_amount|floatformat:2 }}</div>
+                            </div>
+
+                            <div class="p-3 bg-light rounded mb-4">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-muted">预计退款总额</span>
+                                    <span class="fs-4 fw-bold text-danger">¥<span id="total-refund-display">0.00</span></span>
+                                </div>
+                                <small class="text-muted">* 按退货商品实收单价计算</small>
+                            </div>
+
+                            <div class="mb-4">
+                                <label for="reason" class="form-label fw-bold">退款原因 (可选)</label>
+                                <textarea class="form-control" id="reason" name="reason" rows="3" placeholder="如：商品破损、买错等"></textarea>
+                            </div>
+
+                            <div class="alert alert-warning small mb-4">
+                                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                                <strong>注意：</strong> 退款操作不可逆！系统将自动恢复相应商品的库存，并按比例扣除会员积分。
+                            </div>
+
+                            <div class="d-grid">
+                                <button type="submit" class="btn btn-danger btn-lg py-3" id="submit-btn" disabled>
+                                    <i class="bi bi-check-circle me-1"></i> 立即执行退款
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const refundForm = document.getElementById('refund-form');
+    const tableRows = document.querySelectorAll('.item-row');
+    const totalDisplay = document.getElementById('total-refund-display');
+    const submitBtn = document.getElementById('submit-btn');
+    const mainCheckbox = document.getElementById('main-checkbox');
+    const selectAllBtn = document.getElementById('select-all-btn');
+
+    function calculateTotal() {
+        let total = 0;
+        let anySelected = false;
+
+        tableRows.forEach(row => {
+            const checkbox = row.querySelector('.item-checkbox');
+            const qtyInput = row.querySelector('.refund-qty-input');
+            const subtotalCell = row.querySelector('.item-subtotal');
+            const price = parseFloat(row.dataset.price);
+            const remaining = parseInt(row.dataset.remaining);
+
+            let qty = parseInt(qtyInput.value) || 0;
+            if (qty > remaining) qty = remaining;
+            if (qty < 0) qty = 0;
+            
+            // 如果输入框>0自动勾选，如果勾选了但输入框为0(手动改的)则保持勾选
+            if (qty > 0) {
+                checkbox.checked = true;
+                anySelected = true;
+            } else if (checkbox.checked) {
+                anySelected = true;
+            }
+
+            const subtotal = price * qty;
+            subtotalCell.textContent = '¥' + subtotal.toFixed(2);
+            total += subtotal;
+        });
+
+        totalDisplay.textContent = total.toFixed(2);
+        submitBtn.disabled = !anySelected || total <= 0;
+    }
+
+    tableRows.forEach(row => {
+        const checkbox = row.querySelector('.item-checkbox');
+        const qtyInput = row.querySelector('.refund-qty-input');
+        const minusBtn = row.querySelector('.minus-btn');
+        const plusBtn = row.querySelector('.plus-btn');
+
+        checkbox.addEventListener('change', function() {
+            if (this.checked) {
+                const remaining = parseInt(row.dataset.remaining);
+                if (parseInt(qtyInput.value) === 0) {
+                    qtyInput.value = remaining;
+                }
+            } else {
+                qtyInput.value = 0;
+            }
+            calculateTotal();
+        });
+
+        qtyInput.addEventListener('input', calculateTotal);
+
+        minusBtn.addEventListener('click', () => {
+            let val = parseInt(qtyInput.value) || 0;
+            if (val > 0) {
+                qtyInput.value = val - 1;
+                calculateTotal();
+            }
+        });
+
+        plusBtn.addEventListener('click', () => {
+            let val = parseInt(qtyInput.value) || 0;
+            const remaining = parseInt(row.dataset.remaining);
+            if (val < remaining) {
+                qtyInput.value = val + 1;
+                calculateTotal();
+            }
+        });
+    });
+
+    // 全选逻辑
+    mainCheckbox.addEventListener('change', function() {
+        const isChecked = this.checked;
+        tableRows.forEach(row => {
+            const checkbox = row.querySelector('.item-checkbox');
+            const qtyInput = row.querySelector('.refund-qty-input');
+            const remaining = parseInt(row.dataset.remaining);
+            if (!checkbox.disabled) {
+                checkbox.checked = isChecked;
+                qtyInput.value = isChecked ? remaining : 0;
+            }
+        });
+        calculateTotal();
+    });
+
+    selectAllBtn.addEventListener('click', () => {
+        tableRows.forEach(row => {
+            const checkbox = row.querySelector('.item-checkbox');
+            const qtyInput = row.querySelector('.refund-qty-input');
+            const remaining = parseInt(row.dataset.remaining);
+            if (!checkbox.disabled) {
+                checkbox.checked = true;
+                qtyInput.value = remaining;
+            }
+        });
+        calculateTotal();
+    });
+
+    refundForm.addEventListener('submit', function(e) {
+        if (!confirm('确定要执行退款吗？此操作不可逆！')) {
+            e.preventDefault();
+        }
+    });
+});
+</script>
+{% endblock %}
+{% endblock %}
+
